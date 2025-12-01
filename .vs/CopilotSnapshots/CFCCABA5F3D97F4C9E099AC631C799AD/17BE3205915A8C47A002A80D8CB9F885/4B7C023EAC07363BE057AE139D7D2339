@@ -1,0 +1,516 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Windows.Forms;
+using System.Windows.Forms.DataVisualization.Charting;
+using System.IO;
+
+namespace HydrogenFuelCell
+{
+    public partial class Form1 : Form
+    {
+        // Parameter Sampling
+        private const int MAX_POINTS_DISPLAYED = 500; // Tampilkan 500 poin (5 detik)
+        private const double SAMPLING_FREQ = 100; // Hz
+        private const double dt = 1.0 / SAMPLING_FREQ; // 0.01 s
+
+        // Variabel state simulasi
+        private double currentTime = 0.0;
+        private Random rand = new Random();
+
+        // Variabel Tetap (Konstanta Datasheet/Model HFC)
+        private const double V_SUPPLY_MPX = 5.0;
+        private const double R_SHUNT_INA = 0.01;
+        private const double V_NOMINAL_CELL = 24.0;
+        private const double R0_PT100 = 100.0;
+        private const double PT100_A = 3.9083E-3;
+
+        // Sensor data queues untuk "sliding window"
+        private Queue<double> pressureData = new Queue<double>();
+        private Queue<double> voltageData = new Queue<double>();
+        private Queue<double> flowData = new Queue<double>();
+        private Queue<double> gasData = new Queue<double>();
+        private Queue<double> tempData = new Queue<double>();
+
+        public Form1()
+        {
+            InitializeComponent();
+            InitializeCharts();
+            SetupTrackBarEvents();
+        }
+
+        private void Form1_Load(object sender, EventArgs e)
+        {
+            // =======================================================
+            // 1. Memuat Gambar 3D 
+            // =======================================================
+            try
+            {
+                string imagePath3D = "3d_fuel_cell.png";
+                string fullPath3D = Path.GetFullPath(imagePath3D);
+
+                if (File.Exists(imagePath3D))
+                {
+                    pictureBox3DModel.Image = Image.FromFile(imagePath3D);
+                    pictureBox3DModel.SizeMode = PictureBoxSizeMode.Zoom;
+                }
+                else
+                {
+                    pictureBox3DModel.BorderStyle = BorderStyle.FixedSingle;
+                    MessageBox.Show("Gambar 3D model tidak ditemukan di: " + fullPath3D + "\nPastikan file '3d_fuel_cell.png' ada di folder Debug.", "Peringatan: Gambar 3D Hilang", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Gagal memuat gambar 3D: " + ex.Message, "Error Gambar", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+
+            // =======================================================
+            // 2. Memuat Gambar Rumus
+            // =======================================================
+            try
+            {
+                string imagePathRumus = "rumus_sistem.png";
+                string fullPathRumus = Path.GetFullPath(imagePathRumus);
+
+                if (File.Exists(imagePathRumus))
+                {
+                    pictureBoxRumus.Image = Image.FromFile(imagePathRumus);
+                    pictureBoxRumus.SizeMode = PictureBoxSizeMode.Zoom;
+                }
+                else
+                {
+                    pictureBoxRumus.BorderStyle = BorderStyle.FixedSingle;
+                    MessageBox.Show("Gambar Rumus tidak ditemukan di: " + fullPathRumus + "\nPastikan file 'rumus_sistem.png' ada di folder Debug.", "Peringatan: Gambar Rumus Hilang", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Gagal memuat gambar Rumus: " + ex.Message, "Error Gambar", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+
+            btnRunSimulation.Text = "Pause Simulation";
+        }
+
+        // =======================================================
+        // SETUP CHART & TRACKBARS 
+        // =======================================================
+        private void InitializeCharts()
+        {
+            // Setup Chart Time Domain
+            SetupChart(TimeDomainPressure, "Pressure vs Time", "Time (s)", "Pressure (kPa)", SeriesChartType.Spline);
+            SetupChart(TimeDomainVoltage, "Voltage vs Time", "Time (s)", "Voltage (V)", SeriesChartType.Spline);
+            SetupChart(TimeDomainFlow, "Flow vs Time", "Time (s)", "Flow (SLPM)", SeriesChartType.Spline);
+            SetupChart(TimeDomainGas, "Gas Concentration vs Time", "Time (s)", "H2 (ppm)", SeriesChartType.Spline);
+            SetupChart(TimeDomainTemp, "Temperature vs Time", "Time (s)", "Temp (°C)", SeriesChartType.Spline);
+
+            // Setup Chart Frequency Domain
+            SetupChart(FreqDomainPressure, "Pressure Frequency", "Frequency (Hz)", "Magnitude", SeriesChartType.Column);
+            SetupChart(FreqDomainVoltage, "Voltage Frequency", "Frequency (Hz)", "Magnitude", SeriesChartType.Column);
+            SetupChart(FreqDomainFlow, "Flow Frequency", "Frequency (Hz)", "Magnitude", SeriesChartType.Column);
+            SetupChart(FreqDomainGas, "Gas Frequency", "Frequency (Hz)", "Magnitude", SeriesChartType.Column);
+            SetupChart(FreqDomainTemp, "Temperature Frequency", "Frequency (Hz)", "Magnitude", SeriesChartType.Column);
+
+            // Domain S dan Z
+            SetupChart(SDomain, "S-Domain (Laplace)", "Real", "Imaginary", SeriesChartType.Point, true);
+            SetupChart(ZDomain, "Z-Domain", "Real", "Imaginary", SeriesChartType.Point, true);
+
+            // Set AxisX awal untuk Time Domain
+            double windowDuration = MAX_POINTS_DISPLAYED * dt;
+            SetChartXAxis(TimeDomainPressure, 0, windowDuration);
+            SetChartXAxis(TimeDomainVoltage, 0, windowDuration);
+            SetChartXAxis(TimeDomainFlow, 0, windowDuration);
+            SetChartXAxis(TimeDomainGas, 0, windowDuration);
+            SetChartXAxis(TimeDomainTemp, 0, windowDuration);
+        }
+
+        private void SetupChart(Chart chart, string title, string xLabel, string yLabel, SeriesChartType type, bool isDomainPlot = false)
+        {
+            chart.Series.Clear();
+            chart.ChartAreas[0].AxisX.Title = xLabel;
+            chart.ChartAreas[0].AxisY.Title = yLabel;
+            chart.Titles.Clear();
+            chart.Titles.Add(title);
+
+            if (chart.Legends.Count > 0)
+            {
+                chart.Legends[0].Enabled = false;
+            }
+
+            if (!isDomainPlot)
+            {
+                Series series = new Series("Data")
+                {
+                    ChartType = type,
+                    Color = Color.DodgerBlue,
+                    BorderWidth = (type == SeriesChartType.Column) ? 1 : 2,
+                    MarkerSize = 0,
+                };
+                chart.Series.Add(series);
+            }
+        }
+
+        private void SetupTrackBarEvents()
+        {
+            trackBarFPressure.ValueChanged += (s, e) => { /* Nilai diambil oleh timer */ };
+            trackBarAPressure.ValueChanged += (s, e) => { /* Nilai diambil oleh timer */ };
+            trackBarIVoltage.ValueChanged += (s, e) => { /* Nilai diambil oleh timer */ };
+            trackBarPFlow.ValueChanged += (s, e) => { /* Nilai diambil oleh timer */ };
+            trackBarH2Gas.ValueChanged += (s, e) => { /* Nilai diambil oleh timer */ };
+            trackBarTemp.ValueChanged += (s, e) => { /* Nilai diambil oleh timer */ };
+        }
+
+        private void btnRunSimulation_Click(object sender, EventArgs e)
+        {
+            simulationTimer.Enabled = !simulationTimer.Enabled;
+            analysisTimer.Enabled = !analysisTimer.Enabled;
+
+            if (simulationTimer.Enabled)
+            {
+                btnRunSimulation.Text = "Pause Simulation";
+            }
+            else
+            {
+                btnRunSimulation.Text = "Resume Simulation";
+            }
+        }
+
+        // =======================================================
+        // FUNGSI REAL-TIME SIMULASI (simulationTimer_Tick)
+        // =======================================================
+
+        private void simulationTimer_Tick(object sender, EventArgs e)
+        {
+            // 1. Ambil nilai TrackBar (real-time)
+            double pressureF_norm = trackBarFPressure.Value / 10.0;
+            double pressureA_norm = trackBarAPressure.Value / 100.0;
+            double currentI_norm = trackBarIVoltage.Value / 10.0;
+            double flowDeltaP_norm = trackBarPFlow.Value / 100.0;
+            double gasH2_norm = 100 + (trackBarH2Gas.Value / 100.0) * 9900;
+            double tempT_norm = 20 + (trackBarTemp.Value / 100.0) * 80;
+
+            // 2. Generate SATU TITIK data baru
+            double t = currentTime;
+            double noise = (rand.NextDouble() - 0.5) * 0.05;
+
+            // Variabel crosstalk
+            double currentI = currentI_norm * (1 + 0.5 * Math.Sin(2 * Math.PI * 5 * t));
+            double flowRateBase = flowDeltaP_norm * 200.0;
+            double avgTempC = tempT_norm;
+            double pressureAbs = pressureF_norm * 10.0;
+
+            // 1. Pressure
+            double P_flowBack = flowRateBase * 0.005;
+            double P_tempEffect = (avgTempC - 60) * 0.01;
+            double newPressure = (pressureAbs * pressureA_norm + P_flowBack + P_tempEffect) + 0.5 * Math.Sin(2 * Math.PI * 2 * t) + noise * 0.1;
+
+            // 2. Voltage
+            double V_dropI = currentI * R_SHUNT_INA * 10.0;
+            double V_loadFlow = flowRateBase * 0.01;
+            double V_tempEffect = (avgTempC - 60) * 0.05;
+            double newVoltage = V_NOMINAL_CELL - V_dropI - V_loadFlow - V_tempEffect + 0.3 * Math.Sin(2 * Math.PI * 5 * t) + noise * 0.05;
+
+            // 3. Flow
+            double Flow_pressure = pressureAbs * 10.0;
+            double densityFactor = 1.0 / (1.0 + (avgTempC - 60) * 0.005);
+            double newFlow = (flowRateBase + Flow_pressure) * densityFactor + 2.0 * Math.Sin(2 * Math.PI * 3 * t) + noise * 0.5;
+
+            // 4. Gas
+            double H2_tempEffect = gasH2_norm * Math.Exp((avgTempC - 60) / 100.0);
+            double H2_flowDispersion = flowRateBase * 0.5;
+            double newGas = (gasH2_norm + H2_flowDispersion) * H2_tempEffect * 0.001 + 100 * Math.Sin(2 * Math.PI * 1 * t) + noise * 10;
+
+            // 5. Temp
+            double T_heatI2R = currentI * currentI * 0.1;
+            double T_heatReaction = (gasH2_norm / 10000.0) * 5.0;
+            double T_coolingFlow = flowRateBase * 0.05;
+            double newTemp = avgTempC + T_heatI2R + T_heatReaction - T_coolingFlow + 1.0 * Math.Sin(2 * Math.PI * 0.5 * t) + noise * 0.5;
+
+            // 3. Tambahkan data baru ke Queue
+            pressureData.Enqueue(newPressure);
+            voltageData.Enqueue(newVoltage);
+            flowData.Enqueue(newFlow);
+            gasData.Enqueue(newGas);
+            tempData.Enqueue(newTemp);
+
+            // 4. Tambahkan data baru ke Chart
+            TimeDomainPressure.Series[0].Points.AddXY(t, newPressure);
+            TimeDomainVoltage.Series[0].Points.AddXY(t, newVoltage);
+            TimeDomainFlow.Series[0].Points.AddXY(t, newFlow);
+            TimeDomainGas.Series[0].Points.AddXY(t, newGas);
+            TimeDomainTemp.Series[0].Points.AddXY(t, newTemp);
+
+            // 5. Hapus data lama (Sliding Window)
+            while (pressureData.Count > MAX_POINTS_DISPLAYED)
+            {
+                pressureData.Dequeue();
+                voltageData.Dequeue();
+                flowData.Dequeue();
+                gasData.Dequeue();
+                tempData.Dequeue();
+
+                TimeDomainPressure.Series[0].Points.RemoveAt(0);
+                TimeDomainVoltage.Series[0].Points.RemoveAt(0);
+                TimeDomainFlow.Series[0].Points.RemoveAt(0);
+                TimeDomainGas.Series[0].Points.RemoveAt(0);
+                TimeDomainTemp.Series[0].Points.RemoveAt(0);
+            }
+
+            // 6. Sesuaikan Sumbu X agar "bergeser"
+            double windowDuration = MAX_POINTS_DISPLAYED * dt;
+            if (t >= windowDuration)
+            {
+                double minTime = t - windowDuration + dt;
+                double maxTime = t + dt;
+                SetChartXAxis(TimeDomainPressure, minTime, maxTime);
+                SetChartXAxis(TimeDomainVoltage, minTime, maxTime);
+                SetChartXAxis(TimeDomainFlow, minTime, maxTime);
+                SetChartXAxis(TimeDomainGas, minTime, maxTime);
+                SetChartXAxis(TimeDomainTemp, minTime, maxTime);
+            }
+
+            // 7. Update waktu
+            currentTime += dt;
+        }
+
+        // =======================================================
+        // FUNGSI ANALISIS (analysisTimer_Tick)
+        // =======================================================
+
+        private void analysisTimer_Tick(object sender, EventArgs e)
+        {
+            if (pressureData.Count < MAX_POINTS_DISPLAYED) return;
+
+            // 1. Buat snapshot data saat ini dari Queue ke Array
+            double[] pressureArray;
+            double[] voltageArray;
+            double[] flowArray;
+            double[] gasArray;
+            double[] tempArray;
+
+            lock (pressureData) { pressureArray = pressureData.ToArray(); }
+            lock (voltageData) { voltageArray = voltageData.ToArray(); }
+            lock (flowData) { flowArray = flowData.ToArray(); }
+            lock (gasData) { gasArray = gasData.ToArray(); }
+            lock (tempData) { tempArray = tempData.ToArray(); }
+
+            // 2. Panggil fungsi update
+            UpdateFrequencyDomainCharts(pressureArray, voltageArray, flowArray, gasArray, tempArray);
+            UpdateSDomainChart(pressureArray, voltageArray, flowArray, gasArray, tempArray);
+            UpdateZDomainChart(pressureArray, voltageArray, flowArray, gasArray, tempArray);
+        }
+
+        private void SetChartXAxis(Chart chart, double min, double max)
+        {
+            chart.ChartAreas[0].AxisX.Minimum = min;
+            chart.ChartAreas[0].AxisX.Maximum = max;
+            chart.ChartAreas[0].AxisX.Interval = 1.0;
+        }
+
+        // =======================================================
+        // FUNGSI FFT DAN DOMAIN
+        // =======================================================
+
+        private void UpdateFrequencyDomainCharts(double[] pData, double[] vData, double[] fData, double[] gData, double[] tData)
+        {
+            UpdateFreqChart(FreqDomainPressure, SimpleFFT(pData));
+            UpdateFreqChart(FreqDomainVoltage, SimpleFFT(vData));
+            UpdateFreqChart(FreqDomainFlow, SimpleFFT(fData));
+            UpdateFreqChart(FreqDomainGas, SimpleFFT(gData));
+            UpdateFreqChart(FreqDomainTemp, SimpleFFT(tData));
+        }
+
+        private void UpdateFreqChart(Chart chart, double[] magnitudes)
+        {
+            chart.Series[0].Points.Clear();
+            chart.Series[0].ChartType = SeriesChartType.Column;
+
+            double maxFreqToShow = 10.0;
+
+            int n_original = magnitudes.Length * 2;
+            double freqStep = SAMPLING_FREQ / n_original;
+
+            int binsToPlot = (int)(maxFreqToShow / freqStep);
+
+            if (binsToPlot > magnitudes.Length)
+                binsToPlot = magnitudes.Length;
+
+            for (int i = 1; i < binsToPlot; i++)
+            {
+                double frequency = i * freqStep;
+                chart.Series[0].Points.AddXY(frequency, magnitudes[i]);
+            }
+
+            chart.ChartAreas[0].AxisX.Minimum = 0;
+            chart.ChartAreas[0].AxisX.Maximum = maxFreqToShow;
+            chart.ChartAreas[0].AxisX.Interval = 1.0;
+        }
+
+        private double[] SimpleFFT(double[] data)
+        {
+            int n = data.Length;
+            if (n == 0) return new double[0];
+
+            double[] magnitudes = new double[n / 2];
+
+            for (int k = 0; k < n / 2; k++)
+            {
+                double realSum = 0;
+                double imagSum = 0;
+
+                for (int t = 0; t < n; t++)
+                {
+                    double angle = -2.0 * Math.PI * t * k / n;
+                    realSum += data[t] * Math.Cos(angle);
+                    imagSum += data[t] * Math.Sin(angle);
+                }
+                magnitudes[k] = Math.Sqrt(realSum * realSum + imagSum * imagSum) / n;
+            }
+            return magnitudes;
+        }
+
+        private void UpdateSDomainChart(double[] pData, double[] vData, double[] fData, double[] gData, double[] tData)
+        {
+            SDomain.Series.Clear();
+
+            Series poleSeries = new Series("Poles")
+            {
+                ChartType = SeriesChartType.Point,
+                MarkerStyle = MarkerStyle.Cross,
+                MarkerSize = 12,
+                Color = Color.Red,
+                BorderWidth = 3
+            };
+            SDomain.Series.Add(poleSeries);
+
+            Series zeroSeries = new Series("Zeros")
+            {
+                ChartType = SeriesChartType.Point,
+                MarkerStyle = MarkerStyle.Circle,
+                MarkerSize = 10,
+                Color = Color.Blue,
+                BorderWidth = 2
+            };
+            SDomain.Series.Add(zeroSeries);
+
+            if (SDomain.Legends.Count > 0)
+            {
+                SDomain.Legends[0].Enabled = true;
+                SDomain.Legends[0].Docking = Docking.Right;
+            }
+
+            double avgPressure = Average(pData) / 10.0;
+            double avgVoltage = Average(vData) / 30.0;
+            double avgFlow = Average(fData) / 200.0;
+            double avgGas = Average(gData) / 10000.0;
+            double avgTemp = Average(tData) / 100.0;
+
+            double[] poleReal = { -5 - avgFlow * 2, -10 - avgVoltage * 5, -15 - avgPressure * 3 };
+            double[] poleImag = { 8 + avgGas * 3, 0, -8 - avgGas * 3 };
+
+            double[] zeroReal = { -2 - avgTemp, -7 - avgFlow };
+            double[] zeroImag = { 3 + avgPressure, -3 + avgPressure };
+
+            for (int i = 0; i < poleReal.Length; i++)
+            {
+                poleSeries.Points.AddXY(poleReal[i], poleImag[i]);
+            }
+
+            for (int i = 0; i < zeroReal.Length; i++)
+            {
+                zeroSeries.Points.AddXY(zeroReal[i], zeroImag[i]);
+            }
+        }
+
+        private void UpdateZDomainChart(double[] pData, double[] vData, double[] fData, double[] gData, double[] tData)
+        {
+            ZDomain.Series.Clear();
+
+            Series poleSeries = new Series("Poles")
+            {
+                ChartType = SeriesChartType.Point,
+                MarkerStyle = MarkerStyle.Cross,
+                MarkerSize = 12,
+                Color = Color.Red,
+                BorderWidth = 3
+            };
+            ZDomain.Series.Add(poleSeries);
+
+            Series zeroSeries = new Series("Zeros")
+            {
+                ChartType = SeriesChartType.Point,
+                MarkerStyle = MarkerStyle.Circle,
+                MarkerSize = 10,
+                Color = Color.Blue,
+                BorderWidth = 2
+            };
+            ZDomain.Series.Add(zeroSeries);
+
+            Series unitCircle = new Series("Unit Circle")
+            {
+                ChartType = SeriesChartType.Line,
+                Color = Color.Gray,
+                BorderWidth = 1,
+                BorderDashStyle = ChartDashStyle.Dash
+            };
+            ZDomain.Series.Add(unitCircle);
+
+            if (ZDomain.Legends.Count > 0)
+            {
+                ZDomain.Legends[0].Enabled = true;
+                ZDomain.Legends[0].Docking = Docking.Right;
+            }
+
+            double T = dt;
+            double avgPressure = Average(pData) / 10.0;
+            double avgVoltage = Average(vData) / 30.0;
+            double avgFlow = Average(fData) / 200.0;
+            double avgGas = Average(gData) / 10000.0;
+            double avgTemp = Average(tData) / 100.0;
+
+            double[] sPoleReal = { -5 - avgFlow * 2, -10 - avgVoltage * 5, -15 - avgPressure * 3 };
+            double[] sPoleImag = { 8 + avgGas * 3, 0, -8 - avgGas * 3 };
+
+            double[] sZeroReal = { -2 - avgTemp, -7 - avgFlow };
+            double[] sZeroImag = { 3 + avgPressure, -3 + avgPressure };
+
+            // Konversi Z-domain: z = e^(sT)
+            for (int i = 0; i < sPoleReal.Length; i++)
+            {
+                double magnitude = Math.Exp(sPoleReal[i] * T);
+                double angle = sPoleImag[i] * T;
+                double zReal = magnitude * Math.Cos(angle);
+                double zImag = magnitude * Math.Sin(angle);
+                poleSeries.Points.AddXY(zReal, zImag);
+            }
+
+            for (int i = 0; i < sZeroReal.Length; i++)
+            {
+                double magnitude = Math.Exp(sZeroReal[i] * T);
+                double angle = sZeroImag[i] * T;
+                double zReal = magnitude * Math.Cos(angle);
+                double zImag = magnitude * Math.Sin(angle);
+                zeroSeries.Points.AddXY(zReal, zImag);
+            }
+
+            // Gambar lingkaran satuan (|z| = 1)
+            for (int i = 0; i <= 360; i += 5)
+            {
+                double angle = i * Math.PI / 180.0;
+                unitCircle.Points.AddXY(Math.Cos(angle), Math.Sin(angle));
+            }
+        }
+
+        private double Average(double[] data)
+        {
+            if (data == null || data.Length == 0) return 0;
+
+            double sum = 0;
+            foreach (double value in data)
+            {
+                sum += value;
+            }
+            return sum / data.Length;
+        }
+    }
+}

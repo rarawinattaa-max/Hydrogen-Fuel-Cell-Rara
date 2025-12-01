@@ -1,0 +1,14 @@
+C:\Users\raraw\source\repos\HydrogenFuelCell\HydrogenFuelCell\bin\Debug\HydrogenFuelCell.exe.config
+C:\Users\raraw\source\repos\HydrogenFuelCell\HydrogenFuelCell\bin\Debug\HydrogenFuelCell.exe
+C:\Users\raraw\source\repos\HydrogenFuelCell\HydrogenFuelCell\bin\Debug\HydrogenFuelCell.pdb
+C:\Users\raraw\source\repos\HydrogenFuelCell\HydrogenFuelCell\obj\Debug\HydrogenFuelCell.csproj.AssemblyReference.cache
+C:\Users\raraw\source\repos\HydrogenFuelCell\HydrogenFuelCell\obj\Debug\HydrogenFuelCell.Form1.resources
+C:\Users\raraw\source\repos\HydrogenFuelCell\HydrogenFuelCell\obj\Debug\HydrogenFuelCell.Properties.Resources.resources
+C:\Users\raraw\source\repos\HydrogenFuelCell\HydrogenFuelCell\obj\Debug\HydrogenFuelCell.csproj.GenerateResource.cache
+C:\Users\raraw\source\repos\HydrogenFuelCell\HydrogenFuelCell\obj\Debug\HydrogenFuelCell.csproj.CoreCompileInputs.cache
+C:\Users\raraw\source\repos\HydrogenFuelCell\HydrogenFuelCell\obj\Debug\HydrogenFuelCell.exe
+C:\Users\raraw\source\repos\HydrogenFuelCell\HydrogenFuelCell\obj\Debug\HydrogenFuelCell.pdb
+C:\Users\raraw\source\repos\HydrogenFuelCell\HydrogenFuelCell\bin\Debug\MathUtility.dll
+C:\Users\raraw\source\repos\HydrogenFuelCell\HydrogenFuelCell\obj\Debug\Hydrogen.5C64D7BD.Up2Date
+C:\Users\raraw\source\repos\HydrogenFuelCell\HydrogenFuelCell\bin\Debug\3d_fuel_cell.png.jpeg
+C:\Users\raraw\source\repos\HydrogenFuelCell\HydrogenFuelCell\bin\Debug\rumus_sistem.jpeg
